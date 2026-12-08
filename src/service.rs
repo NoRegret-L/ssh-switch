@@ -70,7 +70,8 @@ pub fn snapshot() -> Snapshot {
             };
         }
     };
-    let (startup, disabled) = match open(ServiceAccess::QUERY_CONFIG).and_then(|s| s.query_config()) {
+    let (startup, disabled) = match open(ServiceAccess::QUERY_CONFIG).and_then(|s| s.query_config())
+    {
         Ok(config) => match config.start_type {
             ServiceStartType::AutoStart => ("Automatic", false),
             ServiceStartType::OnDemand => ("Manual", false),
@@ -144,7 +145,8 @@ pub fn perform(action: Action) -> windows_service::Result<()> {
         Action::Start => start(&open(ServiceAccess::QUERY_STATUS | ServiceAccess::START)?),
         Action::Stop => stop(&open(ServiceAccess::QUERY_STATUS | ServiceAccess::STOP)?),
         Action::Restart => {
-            let service = open(ServiceAccess::QUERY_STATUS | ServiceAccess::START | ServiceAccess::STOP)?;
+            let service =
+                open(ServiceAccess::QUERY_STATUS | ServiceAccess::START | ServiceAccess::STOP)?;
             stop(&service)?;
             start(&service)
         }

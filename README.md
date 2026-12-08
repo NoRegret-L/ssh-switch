@@ -17,11 +17,32 @@
 
 This is an early MVP. Compilation, actual Windows behavior and resource use must be verified before a stable release.
 
+## Install (recommended: Scoop)
+
+Windows x64, with [Scoop](https://scoop.sh/) installed. The package is available after the first successful release publishes its manifest.
+
+```powershell
+scoop bucket add ssh-switch https://github.com/NoRegret-L/ssh-switch.git
+scoop install ssh-switch/ssh-switch
+ssh-switch
+```
+
+To upgrade, exit SSH Switch from its tray menu first, then run:
+
+```powershell
+scoop update
+scoop update ssh-switch
+```
+
+Uninstall: `scoop uninstall ssh-switch`. Scoop does not install or remove OpenSSH Server, change its startup type, or stop existing services.
+
+Alternatively, download the portable x64 EXE from [Releases](https://github.com/NoRegret-L/ssh-switch/releases).
+
 ## Use
 
 1. Install the Windows OpenSSH Server optional feature if it is missing.
-2. Download the portable x64 EXE from a successful GitHub Actions run (Artifacts) or a tagged release.
-3. Open the app. Set Manual startup if you want SSH to stay off after a normal reboot. Select Start or Stop as needed.
+2. Open SSH Switch via the Start menu or the `ssh-switch` command.
+3. Set Manual startup if you want SSH to stay off after a normal reboot. Select Start or Stop as needed.
 
 Right-click the tray icon to reopen the window or exit. Closing the app does not stop the SSH service.
 
@@ -36,7 +57,7 @@ On Windows with Rust stable and MSVC build tools:
     cargo test
     cargo build --release
 
-CI uses one Windows job for checks, cached dependencies and portable builds. Tagging a version after CI passes creates a release with an EXE and SHA256 checksum.
+CI checks formatting first, then runs tests, Clippy and a cached Windows build. Every new application version on main is released automatically after checks pass. Bump the version in Cargo.toml for each code release; published versions are never overwritten. The release job downloads the published assets, verifies SHA256 and updates `bucket/ssh-switch.json` on main. Bucket-only updates do not trigger a rebuild.
 
 ## Architecture
 

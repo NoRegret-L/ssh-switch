@@ -55,7 +55,8 @@ impl App {
                 "Closing this window keeps SSH unchanged."
             };
             self.hint.set_text(hint);
-            self.tray.set_tip(&format!("SSH Switch: {}", next.state.label()));
+            self.tray
+                .set_tip(&format!("SSH Switch: {}", next.state.label()));
         }
         let allowed = |action| {
             !busy && next.state.allows(action) && !(next.disabled && action == Action::Start)
@@ -63,8 +64,10 @@ impl App {
         self.start.set_enabled(allowed(Action::Start));
         self.stop.set_enabled(allowed(Action::Stop));
         self.restart.set_enabled(allowed(Action::Restart));
-        self.manual.set_enabled(allowed(Action::Manual) && next.startup != "Manual");
-        self.automatic.set_enabled(allowed(Action::Automatic) && next.startup != "Automatic");
+        self.manual
+            .set_enabled(allowed(Action::Manual) && next.startup != "Manual");
+        self.automatic
+            .set_enabled(allowed(Action::Automatic) && next.startup != "Automatic");
         self.menu_start.set_enabled(allowed(Action::Start));
         self.menu_stop.set_enabled(allowed(Action::Stop));
         self.menu_restart.set_enabled(allowed(Action::Restart));
@@ -107,7 +110,11 @@ impl App {
             Some(Err(TryRecvError::Disconnected)) => {
                 self.operation.borrow_mut().take();
                 self.refresh();
-                nwg::modal_error_message(&self.window, "SSH Switch", "Worker stopped unexpectedly.");
+                nwg::modal_error_message(
+                    &self.window,
+                    "SSH Switch",
+                    "Worker stopped unexpectedly.",
+                );
             }
             _ => self.refresh(),
         }

@@ -3,10 +3,9 @@ name: Windows CI
 on:
   push:
     branches: [main]
-    tags: ['v*']
-    paths-ignore: ['**.md', 'LICENSE']
+    paths-ignore: ['**.md', 'LICENSE', 'bucket/**']
   pull_request:
-    paths-ignore: ['**.md', 'LICENSE']
+    paths-ignore: ['**.md', 'LICENSE', 'bucket/**']
   workflow_dispatch:
 
 permissions:
@@ -25,6 +24,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      - name: Formatting check
+        run: cargo fmt --all -- --check
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
@@ -51,23 +52,23 @@ jobs:
           name: ssh-switch-windows-x64
           path: dist/*
           if-no-files-found: error
-      - name: Formatting check
-        run: cargo fmt --all -- --check
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     needs: windows
-    runs-on: windows-2022
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: ssh-switch-windows-x64
           path: dist
-      - name: Publish GitHub release
+      - name: Publish release and update Scoop bucket
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
-        run: gh release create $env:TAG dist/ssh-switch-windows-x64.exe dist/SHA256SUMS.txt --verify-tag --generate-notes
+        shell: bash
+        run: bash scripts/publish-release.sh
