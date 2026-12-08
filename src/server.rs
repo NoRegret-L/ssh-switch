@@ -187,7 +187,17 @@ impl server::Handler for SshSession {
         let verified = tokio::task::spawn_blocking(move || credentials.verify(&user, &password))
             .await
             .unwrap_or(false);
-        Ok(if verified { Auth::Accept } else { Auth::reject() })
+        Ok(if verified {
+            Auth::Accept
+        } else {
+            // Keep password authentication available after a failed attempt.
+            // Auth::reject() otherwise removes the method entirely in russh.
+            // Config::max_auth_attempts still bounds the number of retries.
+            Auth::Reject {
+                proceed_with_methods: Some(MethodSet::from(&[MethodKind::Password][..])),
+                partial_success: false,
+            }
+        })
     }
 
     async fn channel_open_session(
@@ -269,11 +279,11 @@ mod tests {
         )
         .await
         .unwrap();
-        assert!(!client.authenticate_password("files", "incorrect").await.unwrap().success());
-        assert!(client.authenticate_password("files", "correct horse battery staple").await.unwrap().success());
-        let channel = client.channel_open_session().await.unwrap();
-        channel.request_subsystem(true, "sftp").await.unwrap();
-        let sftp = SftpSession::new(channel.into_stream()).await.unwrap();
+        assert!(!client.authenticate_password("files", "incorrect").await.expect("wrong password must return a rejection, not disconnect").success());
+        assert!(client.authenticate_password("files", "correct horse battery staple").await.expect("password retry should be accepted by the server").success());
+        let channel = client.channel_open_session().await.expect("authenticated session channel");
+        channel.request_subsystem(true, "sftp").await.expect("SFTP subsystem request");
+        let sftp = SftpSession::new(channel.into_stream()).await.expect("SFTP version negotiation");
         assert_eq!(sftp.canonicalize(".").await.unwrap(), "/");
         let root: Vec<_> = sftp.read_dir("/").await.unwrap().collect();
         assert!(!root.is_empty());
