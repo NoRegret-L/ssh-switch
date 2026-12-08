@@ -1,12 +1,12 @@
 {
-    "version": "0.1.0",
-    "description": "Lightweight native Windows OpenSSH service controller",
+    "version": "0.2.0",
+    "description": "Lightweight native Windows SFTP server switch",
     "homepage": "https://github.com/NoRegret-L/ssh-switch",
     "license": "MIT",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/NoRegret-L/ssh-switch/releases/download/v0.1.0/ssh-switch-windows-x64.exe#/ssh-switch.exe",
-            "hash": "031d7d5a9f38a51afebb7fee0de45b5214f9f5de682b54a9081274c214b03f2d"
+            "url": "https://github.com/NoRegret-L/ssh-switch/releases/download/v0.2.0/ssh-switch-windows-x64.exe#/ssh-switch.exe",
+            "hash": "e36df750c62b84c8fbb9b69a60722141816092efcab4229c64fe5ad05dd97db3"
         }
     },
     "bin": "ssh-switch.exe",
@@ -16,5 +16,5 @@
             "SSH Switch"
         ]
     ],
-    "notes": "OpenSSH Server is a separate Windows optional feature. Exit SSH Switch from the tray before upgrading or uninstalling."
+    "notes": "No OpenSSH or extra Windows account required. Exit SSH Switch from the tray before upgrading or uninstalling."
 }
