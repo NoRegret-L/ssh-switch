@@ -15,7 +15,7 @@ if expected != [digest, asset]:
 homepage = f"https://github.com/{repo}"
 manifest = {
     "version": version,
-    "description": "Lightweight native Windows OpenSSH service controller",
+    "description": "Lightweight native Windows SFTP server switch",
     "homepage": homepage,
     "license": "MIT",
     "architecture": {
@@ -26,7 +26,7 @@ manifest = {
     },
     "bin": "ssh-switch.exe",
     "shortcuts": [["ssh-switch.exe", "SSH Switch"]],
-    "notes": "OpenSSH Server is a separate Windows optional feature. Exit SSH Switch from the tray before upgrading or uninstalling.",
+    "notes": "No OpenSSH or extra Windows account required. Exit SSH Switch from the tray before upgrading or uninstalling.",
 }
 output = pathlib.Path("bucket/ssh-switch.json")
 output.parent.mkdir(parents=True, exist_ok=True)

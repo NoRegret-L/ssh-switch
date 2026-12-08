@@ -1,123 +1,127 @@
 use crate::{
-    service::{self, Snapshot},
-    state::{Action, State},
+    auth::{self, Credentials},
+    server::{self, Server, PORT},
 };
 use native_windows_gui as nwg;
-use std::{
-    cell::RefCell,
-    rc::Rc,
-    sync::mpsc::{self, Receiver, TryRecvError},
-    thread,
-    time::Duration,
-};
+use std::{cell::RefCell, net::Ipv4Addr, rc::Rc, time::Duration};
+use zeroize::Zeroizing;
 
 #[derive(Default)]
 struct App {
     window: nwg::Window,
-    title: nwg::Label,
     status: nwg::Label,
-    startup: nwg::Label,
+    username_label: nwg::Label,
+    username: nwg::TextInput,
+    password_label: nwg::Label,
+    password: nwg::TextInput,
+    ip_label: nwg::Label,
+    ip: nwg::TextInput,
     hint: nwg::Label,
-    start: nwg::Button,
-    stop: nwg::Button,
-    restart: nwg::Button,
-    manual: nwg::Button,
-    automatic: nwg::Button,
-    hide: nwg::Button,
+    toggle: nwg::Button,
+    copy: nwg::Button,
     icon: nwg::Icon,
     tray: nwg::TrayNotification,
     menu: nwg::Menu,
     menu_open: nwg::MenuItem,
-    menu_start: nwg::MenuItem,
-    menu_stop: nwg::MenuItem,
-    menu_restart: nwg::MenuItem,
+    menu_toggle: nwg::MenuItem,
     menu_exit: nwg::MenuItem,
     timer: nwg::AnimationTimer,
-    snapshot: RefCell<Option<Snapshot>>,
-    operation: RefCell<Option<Receiver<Result<(), String>>>>,
+    server: RefCell<Option<Server>>,
+    credentials: RefCell<Option<Credentials>>,
 }
 
 impl App {
     fn refresh(&self) {
-        let next = service::snapshot();
-        let busy = self.operation.borrow().is_some();
-        let changed = self.snapshot.borrow().as_ref() != Some(&next);
-        if changed {
-            self.status.set_text(next.state.label());
-            self.startup.set_text(&format!("Startup: {}", next.startup));
-            let hint = if next.state == State::Missing {
-                "Install OpenSSH Server in Windows Optional Features."
-            } else if next.state == State::Unknown {
-                "Cannot read service status. Check Windows service permissions."
-            } else if next.disabled {
-                "Select Manual or Automatic before starting SSH."
-            } else {
-                "Closing this window keeps SSH unchanged."
-            };
-            self.hint.set_text(hint);
-            self.tray
-                .set_tip(&format!("SSH Switch: {}", next.state.label()));
-        }
-        let allowed = |action| {
-            !busy && next.state.allows(action) && !(next.disabled && action == Action::Start)
-        };
-        self.start.set_enabled(allowed(Action::Start));
-        self.stop.set_enabled(allowed(Action::Stop));
-        self.restart.set_enabled(allowed(Action::Restart));
-        self.manual
-            .set_enabled(allowed(Action::Manual) && next.startup != "Manual");
-        self.automatic
-            .set_enabled(allowed(Action::Automatic) && next.startup != "Automatic");
-        self.menu_start.set_enabled(allowed(Action::Start));
-        self.menu_stop.set_enabled(allowed(Action::Stop));
-        self.menu_restart.set_enabled(allowed(Action::Restart));
-        self.menu_exit.set_enabled(!busy);
-        if busy {
-            self.status.set_text("Working... (approve UAC if prompted)");
+        let server = self.server.borrow();
+        let active = server.is_some();
+        let stopping = server.as_ref().is_some_and(Server::stopping);
+        let (status, button) = if stopping {
+            ("Stopping...", "Stopping...")
+        } else if active {
+            ("SFTP is running", "Stop SFTP")
         } else {
-            self.status.set_text(next.state.label());
-        }
-        *self.snapshot.borrow_mut() = Some(next);
+            ("SFTP is stopped", "Start SFTP")
+        };
+        self.status.set_text(status);
+        self.toggle.set_text(button);
+        self.toggle.set_enabled(!stopping);
+        self.menu_toggle.set_text(button);
+        self.menu_toggle.set_enabled(!stopping);
+        self.username.set_enabled(!active);
+        self.password.set_enabled(!active);
+        self.ip.set_enabled(!active);
+        self.copy.set_enabled(active && !stopping);
+        self.tray.set_tip(&format!("SSH Switch: {status}"));
     }
 
-    fn begin(&self, action: Action) {
-        if self.operation.borrow().is_some() {
-            return;
+    fn begin(&self) -> Result<(), String> {
+        let username = self.username.text();
+        let password = Zeroizing::new(self.password.text());
+        let credentials = if password.is_empty() {
+            self.credentials
+                .borrow()
+                .as_ref()
+                .filter(|saved| saved.username == username)
+                .cloned()
+                .ok_or("Set a password of at least 15 characters.")?
+        } else {
+            Credentials::new(&username, &password)?
+        };
+        let ip = self
+            .ip
+            .text()
+            .trim()
+            .parse::<Ipv4Addr>()
+            .map_err(|_| "Enter a local IPv4 address.")?;
+        if !server::permitted(ip) {
+            return Err("Use a private LAN IPv4 address.".into());
         }
-        let current = service::snapshot();
-        if !current.state.allows(action) || (current.disabled && action == Action::Start) {
-            self.refresh();
-            return;
+        let key = auth::host_key()?;
+        let (mut server, _) = Server::start(ip, PORT, credentials.clone(), key)
+            .map_err(|err| format!("Cannot start SFTP: {err}"))?;
+        if let Err(err) = auth::save_credentials(&credentials) {
+            server.stop();
+            return Err(err.to_string());
         }
-        let (tx, rx) = mpsc::channel();
-        *self.operation.borrow_mut() = Some(rx);
+        *self.credentials.borrow_mut() = Some(credentials);
+        self.password.set_text("");
+        *self.server.borrow_mut() = Some(server);
         self.refresh();
-        thread::spawn(move || {
-            let _ = tx.send(service::execute(action));
-        });
+        Ok(())
+    }
+
+    fn toggle(&self) {
+        let active = self.server.borrow().is_some();
+        if active {
+            if let Some(server) = self.server.borrow_mut().as_mut() {
+                server.stop();
+            }
+            self.refresh();
+        } else {
+            self.start_from_ui();
+        }
+    }
+
+    fn start_from_ui(&self) {
+        if let Err(err) = self.begin() {
+            nwg::modal_error_message(&self.window, "SSH Switch", &err);
+        }
     }
 
     fn tick(&self) {
-        let result = self.operation.borrow().as_ref().map(Receiver::try_recv);
-        match result {
-            Some(Ok(result)) => {
-                self.operation.borrow_mut().take();
-                self.refresh();
-                if let Err(message) = result {
-                    nwg::modal_error_message(&self.window, "SSH operation failed", &message);
+        if self.server.borrow().as_ref().is_some_and(Server::finished) {
+            if let Some(server) = self.server.borrow_mut().take() {
+                if let Err(err) = server.join() {
+                    nwg::modal_error_message(&self.window, "SFTP stopped", &err.to_string());
                 }
             }
-            Some(Err(TryRecvError::Disconnected)) => {
-                self.operation.borrow_mut().take();
-                self.refresh();
-                nwg::modal_error_message(
-                    &self.window,
-                    "SSH Switch",
-                    "Worker stopped unexpectedly.",
-                );
-            }
-            _ => self.refresh(),
+            self.refresh();
         }
+    }
+
+    fn copy(&self) {
+        let address = format!("sftp://{}@{}:{PORT}", self.username.text(), self.ip.text().trim());
+        nwg::Clipboard::set_data_text(&self.window, &address);
     }
 }
 
@@ -125,50 +129,56 @@ pub fn run() -> Result<(), nwg::NwgError> {
     nwg::init()?;
     nwg::Font::set_global_family("Segoe UI")?;
     let mut app = App::default();
+    let saved = auth::load_credentials();
+    let load_error = saved.as_ref().err().map(ToString::to_string);
+    let saved = saved.unwrap_or_default();
+    let username = saved.as_ref().map_or("files", |saved| saved.username.as_str());
+    let ip = server::local_ip().to_string();
 
     nwg::Window::builder()
-        .size((400, 256))
+        .size((416, 300))
         .position((300, 250))
         .title("SSH Switch")
         .flags(nwg::WindowFlags::WINDOW | nwg::WindowFlags::VISIBLE)
         .build(&mut app.window)?;
 
-    nwg::Label::builder()
-        .parent(&app.window)
-        .text("Windows OpenSSH Server")
-        .position((20, 16))
-        .size((360, 24))
-        .build(&mut app.title)?;
-    nwg::Label::builder()
-        .parent(&app.window)
-        .text("Reading service status...")
-        .position((20, 45))
-        .size((360, 24))
-        .build(&mut app.status)?;
-    nwg::Label::builder()
-        .parent(&app.window)
-        .position((20, 112))
-        .size((360, 23))
-        .build(&mut app.startup)?;
-    nwg::Label::builder()
-        .parent(&app.window)
-        .position((20, 181))
-        .size((360, 36))
-        .build(&mut app.hint)?;
-
-    for (button, text, position, size) in [
-        (&mut app.start, "Start", (20, 75), (108, 32)),
-        (&mut app.stop, "Stop", (146, 75), (108, 32)),
-        (&mut app.restart, "Restart", (272, 75), (108, 32)),
-        (&mut app.manual, "Manual", (20, 139), (165, 32)),
-        (&mut app.automatic, "Automatic", (215, 139), (165, 32)),
-        (&mut app.hide, "Hide to tray", (250, 218), (130, 28)),
+    for (label, text, position, size) in [
+        (&mut app.status, "SFTP is stopped", (20, 16), (376, 24)),
+        (&mut app.username_label, "Username", (20, 56), (90, 24)),
+        (&mut app.password_label, "Password", (20, 94), (90, 24)),
+        (&mut app.ip_label, "Local IP", (20, 132), (90, 24)),
+        (&mut app.hint, "Port 2222  |  All local drives (your permissions)\nPassword: 15+ characters; blank keeps saved password.\nOnly use on a trusted private network.", (20, 172), (376, 67)),
     ] {
-        nwg::Button::builder()
+        nwg::Label::builder()
             .parent(&app.window)
             .text(text)
             .position(position)
             .size(size)
+            .build(label)?;
+    }
+    for (input, text, y, password) in [
+        (&mut app.username, username, 53, None),
+        (&mut app.password, "", 91, Some('*')),
+        (&mut app.ip, ip.as_str(), 129, None),
+    ] {
+        nwg::TextInput::builder()
+            .parent(&app.window)
+            .position((116, y))
+            .size((280, 28))
+            .text(text)
+            .limit(1024)
+            .password(password)
+            .build(input)?;
+    }
+    for (button, text, x) in [
+        (&mut app.toggle, "Start SFTP", 20),
+        (&mut app.copy, "Copy SFTP URL", 212),
+    ] {
+        nwg::Button::builder()
+            .parent(&app.window)
+            .text(text)
+            .position((x, 248))
+            .size((184, 34))
             .build(button)?;
     }
 
@@ -186,9 +196,7 @@ pub fn run() -> Result<(), nwg::NwgError> {
         .build(&mut app.menu)?;
     for (item, text) in [
         (&mut app.menu_open, "Open SSH Switch"),
-        (&mut app.menu_start, "Start SSH"),
-        (&mut app.menu_stop, "Stop SSH"),
-        (&mut app.menu_restart, "Restart SSH"),
+        (&mut app.menu_toggle, "Start SFTP"),
         (&mut app.menu_exit, "Exit"),
     ] {
         nwg::MenuItem::builder()
@@ -198,42 +206,34 @@ pub fn run() -> Result<(), nwg::NwgError> {
     }
     nwg::AnimationTimer::builder()
         .parent(&app.window)
-        .interval(Duration::from_secs(2))
+        .interval(Duration::from_millis(250))
         .active(true)
         .build(&mut app.timer)?;
+    *app.credentials.borrow_mut() = saved;
 
     let app = Rc::new(app);
     let weak = Rc::downgrade(&app);
     let handler = nwg::full_bind_event_handler(&app.window.handle, move |event, _, handle| {
-        let Some(app) = weak.upgrade() else {
-            return;
-        };
+        let Some(app) = weak.upgrade() else { return };
         use nwg::Event as E;
         match event {
             E::OnWindowClose if handle == app.window.handle => app.window.set_visible(false),
             E::OnContextMenu if handle == app.tray.handle => {
-                app.refresh();
                 let (x, y) = nwg::GlobalCursor::position();
                 app.menu.popup(x, y);
             }
             E::OnTimerTick if handle == app.timer.handle => app.tick(),
             E::OnButtonClick | E::OnMenuItemSelected => {
-                if handle == app.start.handle || handle == app.menu_start.handle {
-                    app.begin(Action::Start);
-                } else if handle == app.stop.handle || handle == app.menu_stop.handle {
-                    app.begin(Action::Stop);
-                } else if handle == app.restart.handle || handle == app.menu_restart.handle {
-                    app.begin(Action::Restart);
-                } else if handle == app.manual.handle {
-                    app.begin(Action::Manual);
-                } else if handle == app.automatic.handle {
-                    app.begin(Action::Automatic);
-                } else if handle == app.hide.handle {
-                    app.window.set_visible(false);
+                if handle == app.toggle.handle || handle == app.menu_toggle.handle {
+                    app.toggle();
+                } else if handle == app.copy.handle {
+                    app.copy();
                 } else if handle == app.menu_open.handle {
                     app.window.set_visible(true);
-                    app.refresh();
-                } else if handle == app.menu_exit.handle && app.operation.borrow().is_none() {
+                } else if handle == app.menu_exit.handle {
+                    if let Some(mut server) = app.server.borrow_mut().take() {
+                        server.stop();
+                    }
                     nwg::stop_thread_dispatch();
                 }
             }
@@ -241,6 +241,9 @@ pub fn run() -> Result<(), nwg::NwgError> {
         }
     });
     app.refresh();
+    if let Some(err) = load_error {
+        nwg::modal_error_message(&app.window, "Cannot load saved credentials", &err);
+    }
     nwg::dispatch_thread_events();
     nwg::unbind_event_handler(&handler);
     Ok(())

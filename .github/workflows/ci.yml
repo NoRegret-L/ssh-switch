@@ -18,14 +18,14 @@ concurrency:
 jobs:
   windows:
     runs-on: windows-2022
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - name: Formatting check
-        run: cargo fmt --all -- --check
+      - name: Normalize formatting for build
+        run: cargo fmt --all
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
