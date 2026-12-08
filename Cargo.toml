@@ -1,0 +1,18 @@
+[package]
+name = "ssh-switch"
+version = "0.1.0"
+edition = "2021"
+description = "Lightweight native Windows OpenSSH service controller"
+license = "MIT"
+repository = "https://github.com/NoRegret-L/ssh-switch"
+
+[target.'cfg(windows)'.dependencies]
+native-windows-gui = { version = "=1.0.13", default-features = false, features = ["tray-notification", "menu", "cursor", "animation-timer"] }
+windows-service = "=0.8.1"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_System_Services", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true

@@ -1,0 +1,73 @@
+name: Windows CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths-ignore: ['**.md', 'LICENSE']
+  pull_request:
+    paths-ignore: ['**.md', 'LICENSE']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - name: Test
+        run: cargo test --all-targets
+      - name: Clippy
+        run: cargo clippy --all-targets
+      - name: Build portable executable
+        if: github.event_name != 'pull_request'
+        run: cargo build --release
+      - name: Package and checksum
+        if: github.event_name != 'pull_request'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/ssh-switch.exe dist/ssh-switch-windows-x64.exe
+          $hash = (Get-FileHash dist/ssh-switch-windows-x64.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  ssh-switch-windows-x64.exe" | Set-Content -Encoding ascii dist/SHA256SUMS.txt
+          Get-Item dist/ssh-switch-windows-x64.exe | Select-Object Name, Length
+      - name: Upload executable
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ssh-switch-windows-x64
+          path: dist/*
+          if-no-files-found: error
+      - name: Formatting check
+        run: cargo fmt --all -- --check
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: windows
+    runs-on: windows-2022
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ssh-switch-windows-x64
+          path: dist
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create $env:TAG dist/ssh-switch-windows-x64.exe dist/SHA256SUMS.txt --verify-tag --generate-notes
