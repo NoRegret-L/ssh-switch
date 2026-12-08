@@ -76,7 +76,7 @@ fn valid_component(name: &str) -> bool {
         return false;
     }
     !["COM", "LPT"].iter().any(|prefix| {
-        stem.strip_prefix(prefix)
+        stem.strip_prefix(*prefix)
             .is_some_and(|suffix| matches!(suffix, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"))
     })
 }

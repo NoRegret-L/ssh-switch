@@ -45,7 +45,6 @@ impl App {
         self.status.set_text(status);
         self.toggle.set_text(button);
         self.toggle.set_enabled(!stopping);
-        self.menu_toggle.set_text(button);
         self.menu_toggle.set_enabled(!stopping);
         self.username.set_enabled(!active);
         self.password.set_enabled(!active);
@@ -77,6 +76,7 @@ impl App {
             return Err("Use a private LAN IPv4 address.".into());
         }
         let key = auth::host_key()?;
+        let fingerprint = key.public_key().fingerprint(russh::keys::HashAlg::Sha256);
         let (mut server, _) = Server::start(ip, PORT, credentials.clone(), key)
             .map_err(|err| format!("Cannot start SFTP: {err}"))?;
         if let Err(err) = auth::save_credentials(&credentials) {
@@ -85,6 +85,7 @@ impl App {
         }
         *self.credentials.borrow_mut() = Some(credentials);
         self.password.set_text("");
+        self.hint.set_text(&format!("Port 2222 | All local drives (your permissions)\nHost key: {fingerprint}\nOnly use on a trusted private network."));
         *self.server.borrow_mut() = Some(server);
         self.refresh();
         Ok(())
@@ -110,7 +111,8 @@ impl App {
 
     fn tick(&self) {
         if self.server.borrow().as_ref().is_some_and(Server::finished) {
-            if let Some(server) = self.server.borrow_mut().take() {
+            let finished = self.server.borrow_mut().take();
+            if let Some(server) = finished {
                 if let Err(err) = server.join() {
                     nwg::modal_error_message(&self.window, "SFTP stopped", &err.to_string());
                 }
@@ -196,7 +198,7 @@ pub fn run() -> Result<(), nwg::NwgError> {
         .build(&mut app.menu)?;
     for (item, text) in [
         (&mut app.menu_open, "Open SSH Switch"),
-        (&mut app.menu_toggle, "Start SFTP"),
+        (&mut app.menu_toggle, "Start / Stop SFTP"),
         (&mut app.menu_exit, "Exit"),
     ] {
         nwg::MenuItem::builder()

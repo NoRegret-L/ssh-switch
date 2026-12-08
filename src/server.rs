@@ -5,8 +5,9 @@ use russh::{
     Channel, ChannelId, MethodKind, MethodSet,
 };
 use std::{
+    collections::HashMap,
     io,
-    net::{Ipv4Addr, SocketAddrV4, TcpListener, UdpSocket},
+    net::{Ipv4Addr, Shutdown, SocketAddrV4, TcpListener, UdpSocket},
     sync::Arc,
     thread,
     time::Duration,
@@ -118,20 +119,32 @@ async fn serve(
 ) -> io::Result<()> {
     let listener = tokio::net::TcpListener::from_std(listener)?;
     let mut clients = JoinSet::new();
+    let mut sockets = HashMap::new();
     loop {
         tokio::select! {
             biased;
             _ = &mut stop => break,
-            _ = clients.join_next(), if !clients.is_empty() => {},
+            result = clients.join_next_with_id(), if !clients.is_empty() => {
+                if let Some(result) = result {
+                    let id = match result {
+                        Ok((id, ())) => id,
+                        Err(err) => err.id(),
+                    };
+                    sockets.remove(&id);
+                }
+            },
             incoming = listener.accept() => {
                 let (socket, remote) = incoming?;
                 if clients.len() >= MAX_CLIENTS
                     || !matches!(remote.ip(), std::net::IpAddr::V4(ip) if permitted(ip)) {
                     continue;
                 }
+                let socket = socket.into_std()?;
+                let shutdown = socket.try_clone()?;
+                let socket = tokio::net::TcpStream::from_std(socket)?;
                 let config = config.clone();
                 let credentials = credentials.clone();
-                clients.spawn(async move {
+                let task = clients.spawn(async move {
                     let handler = SshSession { credentials, channel: None, opened: false };
                     // start_stream keeps session ownership inside our cancellable task.
                     if let Ok(Ok((_handle, session))) = tokio::time::timeout(
@@ -140,12 +153,21 @@ async fn serve(
                         let _ = session.await;
                     }
                 });
+                sockets.insert(task.id(), shutdown);
             }
         }
     }
     drop(listener);
+    // Explicitly shut down every TCP socket even if a local filesystem
+    // operation is still completing on a worker thread.
+    for (_, socket) in sockets {
+        let _ = socket.shutdown(Shutdown::Both);
+    }
     clients.abort_all();
-    while clients.join_next().await.is_some() {}
+    let _ = tokio::time::timeout(Duration::from_secs(3), async {
+        while clients.join_next().await.is_some() {}
+    })
+    .await;
     Ok(())
 }
 
